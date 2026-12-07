@@ -1,86 +1,78 @@
-from vsapy import hsim
-from vsapy.vsatype import VsaType
-from vsapy.laiho import Laiho
-from vsapy.laihox import LaihoX
-from vsapy.vsa_tokenizer import VsaTokenizer
-from vsapy.role_vectors import create_role_data
+"""Encode a sentence with CSPvec and read it back in both directions.
+
+Run from the repository root:
+    python -m unittest discover -s tests -p cspvec_sequence.py
+"""
+
+import unittest
+
+from vsapy import VsaTokenizer, VsaType, hsim
+from vsapy.role_vectors import RoleVecs
 
 
-def search_chunks(top_chunk, target_vec):
-    """
-    Search a hierarchical chunk tree for best match.
-    :param top_chunk:  starting chunk in the tree
-    :param target_vec: vector we want to match
-    :return: best chunk
-    """
-    all_chunks = []
-    top_chunk.flattenchunkheirachy(all_chunks)
+class CSPvecSequenceTest(unittest.TestCase):
+    def test_sequence_traversal(self):
+        sentence = "the cat sat on the mat"
+        words = sentence.split()
 
-    second_best_hs = None
-    best_match = None
-    max_sim = 0
-    for c in all_chunks:
-        hs = hsim(target_vec, c.myvec)
-        if hs > max_sim:
-            second_best_hs = max_sim
-            max_sim = hs
-            best_match = c
+        for vsa_type in VsaType:
+            with self.subTest(vsa_type=vsa_type):
+                kwargs = {}
+                if vsa_type in (VsaType.Laiho, VsaType.LaihoX):
+                    kwargs["bits_per_slot"] = 1024
+                # The tokenizer and chunks share the same symbol and role vectors.
+                # At 300D this HRR example can miss a sequence position tag.
+                dimension = 512 if vsa_type == VsaType.HRR else 10000
+                roles = RoleVecs(dimension, random_seed=123, vsa_type=vsa_type, **kwargs)
+                # Create a sentence encoded with CSPvec.
+                print(f'\n{vsa_type.name} ({dimension}D): Creating a sentence: "{sentence}"')
+                chunk = VsaTokenizer(roles).chunkSentenceVector(sentence)
 
-    return best_match, max_sim, second_best_hs
+                def assert_word(state, index):
+                    self.assertEqual(chunk.get_current_permutation(state), index)
+                    # Unbinding exposes a noisy word vector. Find its closest
+                    # match among the word chunks by hypervector similarity.
+                    matches = sorted(
+                        ((hsim(state, child.myvec), child) for child in chunk.chunklist),
+                        key=lambda match: match[0],
+                        reverse=True,
+                    )
+                    score, best = matches[0]
+                    print(f"{best.aname}: {score:.4f}, next_best={matches[1][0]:.4f}")
+                    self.assertEqual(best.aname, words[index])
+
+                # Add sequence control vectors. The first word is already exposed.
+                print("\nAdding sequence control to the sentence")
+                start = chunk.as_seq()
+                state = start
+                # Step through the sequence until the last word's stop marker.
+                print("\nThe first step is exposed. We can now step through the sequence...")
+                for index in range(len(words)):
+                    assert_word(state, index)
+                    state, _ = chunk.forward_unbind(state)
+                self.assertTrue(chunk.chunklist[-1].check_for_stopvec(state))
+                print("StopVec seen...")
+
+                # Run the unbinding in reverse, from the stop marker back to
+                # the last word, then keep going until we see the start tag.
+                print("\nWe can run the unbind in reverse...")
+                for index in reversed(range(len(words))):
+                    state, _ = chunk.reverse_unbind(state)
+                    assert_word(state, index)
+                state, _ = chunk.reverse_unbind(state)
+                self.assertTrue(chunk.check_for_start_tag_vec(state))
+                print("Start TagVec seen...")
+
+                # Wind forward to a zero-based position, then wind backwards.
+                print("\nWe can wind forward to a zero-based position...")
+                state = start
+                for destination in (3, 1):
+                    if destination == 1:
+                        print("\nAnd wind backwards...")
+                    print(f"Requesting index position: {destination}")
+                    state = chunk.wind_vec_forward(state, destination)
+                    assert_word(state, destination)
 
 
-if __name__ in "__main__":
-    vsa_type = VsaType.BSC
-    if vsa_type == Laiho or vsa_type == LaihoX:
-        role_vecs = create_role_data(vec_len=1000, rand_seed=None, force_new_vecs=True,
-                                     vsa_type=vsa_type, bits_per_slot=1024)
-    else:
-        role_vecs = create_role_data(data_files=None, vec_len=10000, rand_seed=123, vsa_type=vsa_type)
-
-    vsa_tok = VsaTokenizer(role_vecs, True,
-                           allow_skip_words=False, skip_words={},
-                           skip_word_criterion=lambda w: False)  # In this case, the lambda is just disabling skip_words
-
-    # Create a sentence encoded with CSPvec encodiing
-    sentence = "the cat sat on the mat"
-    print(f'\nCreating a sentence: "{sentence}"')
-    cat_mat = vsa_tok.chunkSentenceVector("the cat sat on the mat")
-    print(f'\nAdding sequence control to the sentence')
-    cat_mat_seq = cat_mat.as_seq()  # Add sequence control vectors
-
-    # Now decode the sequence
-    print("\nWhen we create the sequence the first step is exposed.")
-    print("We can then step thro the sequence...")
-    while True:
-        best_chunk, hs, nxtbest_hs = search_chunks(cat_mat, cat_mat_seq)
-        print(f"{best_chunk.aname}: {hs:0.4f}, \tnext_best={nxtbest_hs:0.4f}")
-        cat_mat_seq, _ = best_chunk.forward_unbind(cat_mat_seq)
-        if best_chunk.check_for_stopvec(cat_mat_seq):
-            print("StopVec seen...")
-            break
-
-    print("\n\nWe can run the unbind in reverse...")
-    cat_mat_seq, _ = best_chunk.reverse_unbind(cat_mat_seq)
-    while True:
-        best_chunk, hs, nxtbest_hs = search_chunks(cat_mat, cat_mat_seq)
-        print(f"{best_chunk.aname}: {hs:0.4f}, \tnext_best={nxtbest_hs:0.4f}")
-        cat_mat_seq, _ = best_chunk.reverse_unbind(cat_mat_seq)
-        if best_chunk.check_for_start_tag_vec(cat_mat_seq):
-            print("Start TagVec seen...")
-            break
-
-    print("\n\nWe can jump/wind forward a number of steps (less than number of vecs in the vector)...")
-    dest_index = 3
-    print(f"index position is zero based. Requesting index posn: {dest_index}")
-    cat_mat_seq = best_chunk.wind_vec_forward(cat_mat_seq, dest_index)
-    best_chunk, hs, nxtbest_hs = search_chunks(cat_mat, cat_mat_seq)
-    print(f"{best_chunk.aname}: {hs:0.4f}, \tnext_best={nxtbest_hs:0.4f}")
-
-    print("\n\nAnd wind backwards...")
-    dest_index = 1
-    print(f"index position is zero based. Requesting index posn: {dest_index}")
-    cat_mat_seq = best_chunk.wind_vec_forward(cat_mat_seq, dest_index)
-    best_chunk, hs, nxtbest_hs = search_chunks(cat_mat, cat_mat_seq)
-    print(f"{best_chunk.aname}: {hs:0.4f}, \tnext_best={nxtbest_hs:0.4f}")
-
-    quit()
+if __name__ == "__main__":
+    unittest.main()
