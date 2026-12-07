@@ -46,6 +46,10 @@ class CSPvec(RawVec):
 
         self.roles = role_vecs
         self.permVecs = role_vecs.permVecs
+        if veclist[0].vsa_type == VsaType.HRR:
+            if not hasattr(role_vecs, "_hrr_perm_vecs"):
+                role_vecs._hrr_perm_vecs = tuple(self._unitary_role(p) for p in self.permVecs)
+            self.permVecs = role_vecs._hrr_perm_vecs
 
         self.chunk_id = CSPvec.next_chunk_id
         with CSPvec.mythreadlock:
@@ -59,6 +63,8 @@ class CSPvec(RawVec):
         # The spinoff benefit is that we get better matches because vector lists ending in the same
         # vector will not differ by the stop vector.
         self.stopvec = bind(np.roll(veclist[-1], 1), self.roles.stopvec)
+        if self.stopvec.vsa_type == VsaType.HRR:
+            self.stopvec = normalize(self.stopvec)
 
         if self.isTerminalNode:
             # we are creating a basic compound vector these do not need a stop vector, however if the number of vectors
@@ -87,6 +93,14 @@ class CSPvec(RawVec):
             self.stopvec = bind(np.roll(self.myvec, 1), self.roles.stopvec)
     
 
+    @staticmethod
+    def _unitary_role(role):
+        spectrum = np.fft.rfft(role)
+        return VsaBase(
+            np.fft.irfft(np.exp(1j * np.angle(spectrum)), n=len(role)),
+            vsa_type=VsaType.HRR,
+        )
+
     def permveclist(self, veclist):
         """
         Adding like this, p0 * a^1 + (p0 * p1 * b^2) + (p0 * p1 * p2 * c^3) + ... Where '^' means cyclic-shift
@@ -96,6 +110,9 @@ class CSPvec(RawVec):
         :param veclist:
         :return: Un-normalised_vec, sub-vec_cnt, normalised-vec
         """
+
+        if veclist[0].vsa_type == VsaType.HRR:
+            veclist = [normalize(v) for v in veclist]
 
         if len(veclist) == 1:
             return veclist
@@ -203,7 +220,11 @@ class CSPvec(RawVec):
         return dbcnks
 
     def unbind_one_step(self, invec, pindex):
-        return np.roll(unbind(invec, np.roll(self.roles.permVecs[pindex], -1 * pindex)), -1)
+        role = self.permVecs[pindex]
+        # Convolution commutes with a shift of the signal alone.
+        if invec.vsa_type != VsaType.HRR:
+            return np.roll(unbind(invec, np.roll(role, -pindex)), -1)
+        return np.roll(unbind(role, invec), -1)
 
     def recover_stop_vec_from_vec_count(self, invec, vec_count):
         invec1 = invec[:]
@@ -220,7 +241,7 @@ class CSPvec(RawVec):
         # is even, then the total number of vecs will be extended by 1 during normalisation.
 
         vec_count = self.vec_cnt + 2
-        if not isinstance(self.myvec, Laiho):
+        if not isinstance(self.myvec, (Laiho, HRR)):
             if vec_count % 2 == 0:
                 vec_count += 1  # An extra vec is added during normalization.
         sub_vecs = [
@@ -228,6 +249,8 @@ class CSPvec(RawVec):
             self.roles.tvec_tag,  # metadata, identifies the start of a sequence vector
             np.roll(self.roles.vec_count, vec_count),  # metadata, number of sub-vecs inn this vec including metadata
         ]
+        if isinstance(self.myvec, HRR):
+            sub_vecs[1:] = [normalize(tag) for tag in sub_vecs[1:]]
 
         bagvec = BagVec(sub_vecs, vec_count)
         if isinstance(self.myvec, Laiho):
@@ -280,7 +303,7 @@ class CSPvec(RawVec):
 
         pindex = 0
         pvec = self.roles.tvec_tag.copy()
-        for p in self.roles.permVecs:
+        for p in self.permVecs:
             pvec = self.unbind_one_step(pvec, abs(pindex))
             hd = hsim(pvec, invec)
             if hd >= match_threshold:
@@ -288,25 +311,26 @@ class CSPvec(RawVec):
                 # because only one pvec.role_posn finder combo will ever be a match
                 break
             pindex -= 1
-        if abs(pindex) >= len(self.roles.permVecs):
+        if abs(pindex) >= len(self.permVecs):
             log.error("ERROR: {} Could not find 'T' vector in input vector".format(self.aname))
 
         return abs(pindex)
 
     def reverse_unbind(self, invec, debug_prev_vec=None):
         pindex = self.get_current_permutation(invec)
-        reverse_vec = np.roll(bind(invec, np.roll(self.roles.permVecs[pindex], -1 - pindex)), 1)
+        role = self.permVecs[pindex]
+        if invec.vsa_type == VsaType.HRR:
+            reverse_vec = bind(np.roll(invec, 1), role)
+        else:
+            reverse_vec = np.roll(bind(invec, np.roll(role, -1 - pindex)), 1)
 
         if debug_prev_vec is not None:
             rhd = hsim(debug_prev_vec, reverse_vec)
         return reverse_vec, pindex - 1
 
     def forward_unbind(self, invec):
-        try:
-            pindex = 0 - self.get_current_permutation(invec) - 1
-            nextvec = np.roll(unbind(invec, np.roll(self.roles.permVecs[0 - pindex], pindex)), -1)
-        except IndexError:
-            invec = invec
+        pindex = -self.get_current_permutation(invec) - 1
+        nextvec = self.unbind_one_step(invec, -pindex)
 
         return nextvec, pindex
 

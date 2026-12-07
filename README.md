@@ -2,7 +2,7 @@
 
 ⚠️ **Version 0.10+ Update — Breaking Changes**
 
-For a code-structure overview, see [ARCHITECTURE.md](/Users/chrissimpkin/Documents/Nexus/vsapy/ARCHITECTURE.md).
+For a code-structure overview, see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ---
 
@@ -162,22 +162,8 @@ Valid values for `VsaType` are:
 - `VsaType.TernZero`
 - `VsaType.HRR`
 
-> **Note:** The demos listed below will not run with `VsaType.HRR`.
-
-For examples of using the vsapy library, see the code examples in the `./tests` directory.
-
-There are currently no command-line arguments implemented for the tests.  
-To change the VSA type, edit the code and modify:
-
-```python
-vsa_type = VsaType.BSC
-```
-
-All test cases can be run directly from the command line, for example:
-
-```bash
-python cspvec_sequence.py
-```
+See the [examples in the tests directory](tests/). Backend support varies by demo.
+The CSPvec sequence example runs all six backends automatically.
 
 ---
 
@@ -185,8 +171,20 @@ python cspvec_sequence.py
 
 ## `cspvec_sequence.py`
 
-The most straightforward demo.  
-Demonstrates building a sentence as a VSA sequence and stepping forward & backwards.
+Encodes a sentence as a `CSPvec` sequence and prints the recovered words
+and similarity scores as it steps forward, steps backward, and jumps to
+specific positions. The example checks start and stop marker detection and
+uses 512 dimensions for HRR.
+
+Run from the repository root with `vsapy` and its dependencies installed:
+
+```bash
+python -m unittest discover -s tests -p cspvec_sequence.py
+```
+
+**HRR compatibility:** Forward and backward traversal use a revised HRR
+positional encoding. Rebuild existing HRR `CSPvec` sequences from their
+source data before using them with this implementation.
 
 ---
 
