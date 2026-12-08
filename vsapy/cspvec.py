@@ -27,10 +27,10 @@ class CSPvec(RawVec):
     trace_thresholds = [0.53]
     # trace_thresholds = [0.8, 0.7, 0.54]
 
-    def __init__(self, name, veclist, role_vecs, chunks=None, creation_data_time_stamp=None, used_fixed_splitter=False):
+    def __init__(self, name, veclist, role_vecs, chunks=None, creation_data_time_stamp=None, use_fixed_splitter=False):
 
         self.creation_data_time_stamp = role_vecs.creation_data_time_stamp
-        self.use_fixed_splitter = used_fixed_splitter
+        self.use_fixed_splitter = use_fixed_splitter
 
         self.aname = name
         if isinstance(veclist[0], CSPvec):
@@ -160,14 +160,14 @@ class CSPvec(RawVec):
 
     @classmethod
     def buildchunks(cls, name, chunklist, role_vecs, split_tail_evenly=True, maxvecs=90,
-                    rebuild_names=False, new_chunker=None, *, used_fixed_splitter=False):
+                    rebuild_names=False, new_chunker=None, *, use_fixed_splitter=False):
         """
 
         :param name: Name of this chunk
         :param chunklist: list of individual vectors
         :param split_tail_evenly: True=tails of list split approx in half, else straglers just moppoed up into one vec
-        :param used_fixed_splitter: Enable fixed padding for newly built chunks. When enabled,
-            a custom new_chunker must accept the used_fixed_splitter keyword.
+        :param use_fixed_splitter: Enable fixed padding for newly built chunks. When enabled,
+            a custom new_chunker must accept the use_fixed_splitter keyword.
         :return: top level chunk of a heirachy built from the flat list of chunks supplied
         """
 
@@ -184,8 +184,8 @@ class CSPvec(RawVec):
                 create_chunk = cls.createchunk
         else:
             create_chunk = new_chunker
-        if used_fixed_splitter:
-            create_chunk = partial(create_chunk, used_fixed_splitter=True)
+        if use_fixed_splitter:
+            create_chunk = partial(create_chunk, use_fixed_splitter=True)
 
         # m = 0
         llen = len(chunklist)
