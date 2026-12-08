@@ -1,3 +1,4 @@
+from functools import partial
 import math
 import threading
 
@@ -26,9 +27,10 @@ class CSPvec(RawVec):
     trace_thresholds = [0.53]
     # trace_thresholds = [0.8, 0.7, 0.54]
 
-    def __init__(self, name, veclist, role_vecs, chunks=None, creation_data_time_stamp=None):
+    def __init__(self, name, veclist, role_vecs, chunks=None, creation_data_time_stamp=None, used_fixed_splitter=False):
 
         self.creation_data_time_stamp = role_vecs.creation_data_time_stamp
+        self.use_fixed_splitter = used_fixed_splitter
 
         self.aname = name
         if isinstance(veclist[0], CSPvec):
@@ -56,7 +58,6 @@ class CSPvec(RawVec):
             CSPvec.next_chunk_id += 1
 
         self.start_tag_vec = None
-
         # The stopvec is made from the last vector in the list this ensures that we get better matches
         # the main reason for this is to ensure that the last child vector in the list is able
         # to detect that the next vector is a stop vector.
@@ -82,6 +83,11 @@ class CSPvec(RawVec):
                 veclist = VsaBase(np.vstack((veclist, self.stopvec)), vsa_type=veclist[0].vsa_type)
             else:
                 veclist.append(self.stopvec)
+
+            if self.use_fixed_splitter:
+                if veclist[0].vsa_type != VsaType.HRR:
+                    if len(veclist) % 2 == 0:
+                        veclist.append(self.roles.random_splitter)
 
         permed_vec_list = self.permveclist(veclist)
         super(CSPvec, self).__init__(permed_vec_list)
@@ -140,25 +146,28 @@ class CSPvec(RawVec):
         return self.__terminal_node
 
     @classmethod
-    def createchunk(cls, name, chunks, rolevecs):
-        return cls(name, chunks, rolevecs, chunks)
+    def createchunk(cls, name, chunks, rolevecs, **kwargs):
+        return cls(name, chunks, rolevecs, chunks, **kwargs)
 
     @classmethod
-    def createchunk_build_name_from_chunks(cls, name, chunks, role_vecs):
+    def createchunk_build_name_from_chunks(cls, name, chunks, role_vecs, **kwargs):
         name = ' '.join([c.aname for c in chunks])
-        return cls(name, chunks, role_vecs, chunks)
+        return cls(name, chunks, role_vecs, chunks, **kwargs)
 
     @classmethod
     def bag_chunks(cls, name, chunks, rolevecs):
         return NamedBag(name, chunks)
 
     @classmethod
-    def buildchunks(cls, name, chunklist, role_vecs, split_tail_evenly=True, maxvecs=90, rebuild_names=False, new_chunker=None):
+    def buildchunks(cls, name, chunklist, role_vecs, split_tail_evenly=True, maxvecs=90,
+                    rebuild_names=False, new_chunker=None, *, used_fixed_splitter=False):
         """
 
         :param name: Name of this chunk
         :param chunklist: list of individual vectors
         :param split_tail_evenly: True=tails of list split approx in half, else straglers just moppoed up into one vec
+        :param used_fixed_splitter: Enable fixed padding for newly built chunks. When enabled,
+            a custom new_chunker must accept the used_fixed_splitter keyword.
         :return: top level chunk of a heirachy built from the flat list of chunks supplied
         """
 
@@ -175,6 +184,8 @@ class CSPvec(RawVec):
                 create_chunk = cls.createchunk
         else:
             create_chunk = new_chunker
+        if used_fixed_splitter:
+            create_chunk = partial(create_chunk, used_fixed_splitter=True)
 
         # m = 0
         llen = len(chunklist)
