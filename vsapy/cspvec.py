@@ -27,10 +27,22 @@ class CSPvec(RawVec):
     trace_thresholds = [0.53]
     # trace_thresholds = [0.8, 0.7, 0.54]
 
-    def __init__(self, name, veclist, role_vecs, chunks=None, creation_data_time_stamp=None, use_fixed_splitter=False):
+    def __init__(self, name, veclist, role_vecs, chunks=None, creation_data_time_stamp=None,
+                 use_fixed_splitter=False, use_xor_splitter: bool = False):
+        """Build a CPE compound from vectors (terminal) or CSPvec children.
+
+        The optional splitter modes are mutually exclusive. For BSC and Tern,
+        `use_xor_splitter` appends a content-dependent vote after StopVec
+        only when a nonterminal's vote count would otherwise be even.
+        It binds the shared random splitter role to each genuine child
+        rolled by its zero-based position. It does not add a traversable child.
+        """
+        if use_fixed_splitter and use_xor_splitter:
+            raise ValueError("use_fixed_splitter and use_xor_splitter are mutually exclusive")
 
         self.creation_data_time_stamp = role_vecs.creation_data_time_stamp
         self.use_fixed_splitter = use_fixed_splitter
+        self.use_xor_splitter = use_xor_splitter
 
         self.aname = name
         if isinstance(veclist[0], CSPvec):
@@ -42,6 +54,9 @@ class CSPvec(RawVec):
             self.__terminal_node = True
             self.chunklist = chunks  # the real vectors, for debug and possible use in clean up
             # veclist = veclist
+
+        if use_xor_splitter and veclist[0].vsa_type not in (VsaType.BSC, VsaType.Tern):
+            raise ValueError("use_xor_splitter supports BSC and Tern only")
 
         self.chunksize = len(veclist)
         self.veclen = len(veclist[0])
@@ -84,10 +99,14 @@ class CSPvec(RawVec):
             else:
                 veclist.append(self.stopvec)
 
-            if self.use_fixed_splitter:
-                if veclist[0].vsa_type != VsaType.HRR:
-                    if len(veclist) % 2 == 0:
-                        veclist.append(self.roles.random_splitter)
+            if len(veclist) % 2 == 0:
+                if self.use_xor_splitter:
+                    splitter = self.roles.random_splitter
+                    for position, child in enumerate(veclist[:self.chunksize]):
+                        splitter = bind(splitter, np.roll(child, position))
+                    veclist.append(splitter)
+                elif self.use_fixed_splitter and veclist[0].vsa_type != VsaType.HRR:
+                    veclist.append(self.roles.random_splitter)
 
         permed_vec_list = self.permveclist(veclist)
         super(CSPvec, self).__init__(permed_vec_list)
@@ -160,7 +179,8 @@ class CSPvec(RawVec):
 
     @classmethod
     def buildchunks(cls, name, chunklist, role_vecs, split_tail_evenly=True, maxvecs=90,
-                    rebuild_names=False, new_chunker=None, *, use_fixed_splitter=False):
+                    rebuild_names=False, new_chunker=None, *, use_fixed_splitter=False,
+                    use_xor_splitter: bool = False):
         """
 
         :param name: Name of this chunk
@@ -168,8 +188,13 @@ class CSPvec(RawVec):
         :param split_tail_evenly: True=tails of list split approx in half, else straglers just moppoed up into one vec
         :param use_fixed_splitter: Enable fixed padding for newly built chunks. When enabled,
             a custom new_chunker must accept the use_fixed_splitter keyword.
+        :param use_xor_splitter: Enable content-dependent BSC or Tern splitting at every newly
+            built level. A custom new_chunker must accept this keyword when enabled.
         :return: top level chunk of a heirachy built from the flat list of chunks supplied
         """
+
+        if use_fixed_splitter and use_xor_splitter:
+            raise ValueError("use_fixed_splitter and use_xor_splitter are mutually exclusive")
 
         assert chunklist is not None, "chunklist is not empty"
         if isinstance(chunklist[0], CSPvec):
@@ -186,6 +211,8 @@ class CSPvec(RawVec):
             create_chunk = new_chunker
         if use_fixed_splitter:
             create_chunk = partial(create_chunk, use_fixed_splitter=True)
+        elif use_xor_splitter:
+            create_chunk = partial(create_chunk, use_xor_splitter=True)
 
         # m = 0
         llen = len(chunklist)
