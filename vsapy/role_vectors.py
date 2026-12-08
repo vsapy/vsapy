@@ -87,6 +87,7 @@ class RoleVecs(object):
         self.tvec_tag = randvec(veclen, vsa_type=vsa_type, **kwargs)  # Tvec POSITION-Role-vector
         self.current_pindex = randvec(veclen, vsa_type=vsa_type, **kwargs)
         self.pindex_numeric_base = randvec(veclen, vsa_type=vsa_type, **kwargs)  # Used when representing numbers as a cyclic-shifted vec
+        self.random_splitter = randvec(veclen, vsa_type=vsa_type, **kwargs)  # Used when representing numbers as a cyclic-shifted vec
 
 
 # From initialisation, we want certain values to agree across all instances of these vector modules
