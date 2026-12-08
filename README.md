@@ -70,6 +70,24 @@ These representations are particularly useful for:
 
 ---
 
+## CSPvec splitter options
+
+`CSPvec(..., use_xor_splitter=True)` enables deterministic, content-dependent
+splitting for BSC and bipolar Tern. It applies to nonterminal compounds with odd fanout, where
+the genuine children and native StopVec otherwise produce an even number of
+votes. Starting with `roles.random_splitter`, it uses the backend’s `bind`
+operation with each genuine child code rolled by its zero-based position. The result is appended after StopVec and
+passes through the existing CPE chain. Neither StopVec nor the splitter is
+included among the genuine children used to form the XOR.
+
+The option defaults to `False` and is mutually exclusive with
+`use_fixed_splitter=True`. Both flags enabled together, or XOR splitting
+requested with a backend other than BSC or Tern, raise `ValueError`. Use the same roles and
+constituent definitions on each node for deterministic reconstruction.
+`CSPvec.buildchunks(..., use_xor_splitter=True)` applies the option at each
+newly constructed level. The splitter adds no traversable child and no
+explicit balancing.
+
 ## Additional & Updated Demos
 
 The demo suite has been expanded and cleaned up:
